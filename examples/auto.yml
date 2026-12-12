@@ -1,0 +1,66 @@
+name: PR review
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft, edited]
+  pull_request_review:
+    types: [submitted, edited, dismissed]
+
+permissions: {}
+concurrency:
+  group: decide-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  decide-review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+      checks: write
+    outputs:
+      eligible: ${{ steps.review.outputs.merge-eligible }}
+      head: ${{ steps.review.outputs.head-sha }}
+    steps:
+      - id: review
+        uses: kazuki-oshino/decide-review-action@6d4508153a882b54ad39364b4b3fcf7ecbb2c239
+        with:
+          mode: auto
+          decision-key: ${{ secrets.REVIEW_DECISION_KEY }}
+          openai-api-key: ${{ github.event_name == 'pull_request' && secrets.OPENAI_API_KEY || '' }}
+
+  # Replace this Node.js example with the repository's real CI.
+  ci:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts
+      - run: npm test
+
+  merge:
+    needs: [decide-review, ci]
+    if: needs.decide-review.outputs.eligible == 'true' && github.event.pull_request.base.ref == 'main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: read
+      checks: read
+    steps:
+      - uses: kazuki-oshino/decide-review-action@6d4508153a882b54ad39364b4b3fcf7ecbb2c239
+        with:
+          mode: auto
+          phase: merge
+          expected-head: ${{ needs.decide-review.outputs.head }}
+          merge-branch: main
+          merge-method: squash
+          decision-key: ${{ secrets.REVIEW_DECISION_KEY }}
