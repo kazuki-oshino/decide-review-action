@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { evaluate, parsePolicy, questionsFor } from '../src/policy.mjs'
+import { allowsAutoMerge, evaluate, parsePolicy, questionsFor } from '../src/policy.mjs'
 
 const example = `
 default: ci-only
@@ -23,7 +23,7 @@ const answers = (...probabilities) => probabilities.map((probability, i) => ({
 test('applies defaults and numbers predicates in declaration order', () => {
   const policy = parsePolicy(example)
   assert.equal(policy.threshold, 0.8)
-  assert.deepEqual(policy.levels[2], { name: 'ci-only', approvals: 0, paths: [], conditions: [] })
+  assert.deepEqual(policy.levels[2], { name: 'ci-only', approvals: 0, paths: [], conditions: [], autoMerge: false })
   assert.deepEqual(questionsFor(policy), [
     { name: 'q1', type: 'predicate', instructions: 'Changes access control?' },
     { name: 'q2', type: 'predicate', instructions: 'Changes payments?' },
@@ -117,4 +117,21 @@ test('rejects invalid schema, missing defaults, duplicate or unsafe names and in
     { paths: Array.from({ length: 65 }, (_, i) => 'p' + i) },
     ...['', '../app', '/app', './app', 'app//**', 'app/', 'a\\b', '!app', 'a{1..3}', '[a]', '+(app)', 'a**'].map(path => ({ paths: [path] })),
   ]) invalid({ levels: [fallback, { ...rule, ...fields }] })
+})
+
+test('automation requires explicit opt-in and an equal-priority veto wins', () => {
+  const policy = parsePolicy(`
+    default: docs
+    levels:
+      - {name: docs, approvals: 0, auto-merge: true}
+      - {name: medium, approvals: 1, paths: ['db/**'], auto-merge: true}
+      - {name: manual, approvals: 1, paths: ['**/*.sql']}
+      - {name: high, approvals: 2, paths: ['**/auth.*']}
+  `)
+  const allowed = filename => allowsAutoMerge(policy, evaluate(policy, [{ filename }], []))
+  assert.equal(allowed('README.md'), true)
+  assert.equal(allowed('db/test.js'), true)
+  assert.equal(allowed('db/test.sql'), false)
+  assert.equal(allowed('db/auth.js'), false)
+  assert.throws(() => parsePolicy(example.replace('approvals: 2', 'approvals: 2\n    auto-merge: "false"')))
 })
