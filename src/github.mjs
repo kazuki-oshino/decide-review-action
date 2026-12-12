@@ -14,8 +14,8 @@ function validPath(path) {
     && path.split('/').every(part => part && part !== '.' && part !== '..');
 }
 
-async function readBody(response, limit) {
-  check(response.status === 200 && response.body);
+async function readBody(response, limit, expected) {
+  check(response.status === expected && response.body);
   const decoder = new TextDecoder('utf-8', { fatal: true });
   let body = '';
   for await (const chunk of response.body) {
@@ -83,27 +83,40 @@ function reviewFile(file) {
   return previous_filename ? { filename, previous_filename, status, patch } : { filename, status, patch };
 }
 
+export function githubApi({ repository, token, fetchImpl = globalThis.fetch }) {
+  check(typeof repository === 'string' && /^[\w.-]+\/[\w.-]+$/.test(repository) && validPath(repository));
+  check(typeof token === 'string' && /^\S+$/.test(token));
+  async function request(path, method, body, raw) {
+    const response = await fetchImpl(`https://api.github.com/repos/${repository}/${path}`, {
+      method, redirect: 'error', signal: AbortSignal.timeout(15_000),
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: raw ? 'application/vnd.github.raw+json' : 'application/vnd.github+json',
+        ...(body && { 'Content-Type': 'application/json' }),
+      },
+      body: body && JSON.stringify(body),
+    });
+    const text = await readBody(response, raw ? maxPolicyBytes : maxResponseBytes, method === 'POST' ? 201 : 200);
+    return { data: raw ? text : JSON.parse(text), link: response.headers.get('link') };
+  }
+  return {
+    get: (path, raw = false) => request(path, 'GET', undefined, raw),
+    async write(method, path, body) {
+      check((method === 'POST' && path === 'check-runs') ||
+        (method === 'PUT' && /^pulls\/[1-9]\d*\/merge$/.test(path)));
+      return (await request(path, method, body)).data;
+    },
+  };
+}
+
 export async function loadReview({
   repository, number, baseSha, headSha, policyPath, token, fetchImpl = globalThis.fetch,
 }) {
   try {
-    check(typeof repository === 'string' && /^[\w.-]+\/[\w.-]+$/.test(repository) && validPath(repository));
+    const { get } = githubApi({ repository, token, fetchImpl });
     check(Number.isSafeInteger(number) && number > 0);
     check([baseSha, headSha].every(sha => typeof sha === 'string' && /^[a-f0-9]{40}$/.test(sha)));
-    check(validPath(policyPath) && typeof token === 'string' && /^\S+$/.test(token));
-
-    async function get(path, raw = false) {
-      const response = await fetchImpl(`https://api.github.com/repos/${repository}/${path}`, {
-        redirect: 'error',
-        signal: AbortSignal.timeout(15_000),
-        headers: {
-          Authorization: `Bearer ${token}`,
-          Accept: raw ? 'application/vnd.github.raw+json' : 'application/vnd.github+json',
-        },
-      });
-      const text = await readBody(response, raw ? maxPolicyBytes : maxResponseBytes);
-      return { data: raw ? text : JSON.parse(text), link: response.headers.get('link') };
-    }
+    check(validPath(policyPath));
 
     const pull = `pulls/${number}`;
     async function fileCount() {

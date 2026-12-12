@@ -40,3 +40,33 @@ test('the path-only policy runs without decisions', () => {
   assert.equal(evaluate(policy, [{ filename: 'src/auth/check.js' }], []).approvals, 2);
   assert.equal(evaluate(policy, [{ filename: 'src/cart.js' }], []).approvals, 1);
 });
+
+test('enforcement listens for review changes and needs no write permission for path rules', () => {
+  const workflow = parse(read('enforce.yml'));
+  const job = workflow.jobs['decide-review'];
+  assert.deepEqual(workflow.on.pull_request_review.types.sort(), ['dismissed', 'edited', 'submitted']);
+  assert.equal(job.steps[0].with.mode, 'enforce');
+  assert.deepEqual(job.permissions, { contents: 'read', 'pull-requests': 'read' });
+  assert.match(job.steps[0].uses, /^kazuki-oshino\/decide-review-action@[a-f0-9]{40}$/);
+});
+
+test('automatic merging needs the gate and CI, with write permission isolated from PR code', () => {
+  const { jobs } = parse(read('auto.yml'));
+  const check = jobs['decide-review'];
+  const merge = jobs.merge;
+  assert.deepEqual(merge.needs, ['decide-review', 'ci']);
+  assert.ok(merge.if.includes("needs.decide-review.outputs.eligible == 'true'"));
+  assert.equal(check.permissions.contents, 'read');
+  assert.equal(jobs.ci.permissions.contents, 'read');
+  assert.equal(merge.permissions.contents, 'write');
+  assert.equal(merge.steps.length, 1);
+  const step = merge.steps[0];
+  assert.equal(step.uses, check.steps[0].uses);
+  assert.match(step.uses, /@[a-f0-9]{40}$/);
+  assert.equal(step.with.phase, 'merge');
+  assert.equal(step.with['expected-head'], '${{ needs.decide-review.outputs.head }}');
+  assert.equal(step.with['merge-branch'], 'main');
+  assert.ok(!JSON.stringify(merge).includes('OPENAI_API_KEY'));
+  const policy = parsePolicy(read('auto-policy.ja.yml'));
+  assert.deepEqual(policy.levels.map(l => [l.approvals, l.autoMerge]), [[2, false], [1, true], [0, true]]);
+});

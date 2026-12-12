@@ -8,8 +8,8 @@ export function containsSensitiveData(files) {
   );
 }
 
-export async function requestDecisions({ apiKey, files, questions, fetchImpl = globalThis.fetch }) {
-  const body = JSON.stringify({
+export function decisionBody(files, questions) {
+  return JSON.stringify({
     model: 'gpt-6-luna',
     input: [
       {
@@ -23,6 +23,10 @@ export async function requestDecisions({ apiKey, files, questions, fetchImpl = g
     ],
     questions,
   });
+}
+
+export async function requestDecisions({ apiKey, files, questions, fetchImpl = globalThis.fetch }) {
+  const body = decisionBody(files, questions);
   if (!apiKey || /[\r\n]/.test(apiKey) || body.includes(apiKey)) {
     throw new Error('Invalid key or sensitive payload');
   }

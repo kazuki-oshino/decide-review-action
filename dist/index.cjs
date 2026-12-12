@@ -7369,8 +7369,8 @@ function containsSensitiveData(files) {
     (file) => privateFile.test(file.filename) || privateFile.test(file.previous_filename ?? "") || [file.filename, file.previous_filename, file.patch].some((value) => value && secret.test(value))
   );
 }
-async function requestDecisions({ apiKey, files, questions, fetchImpl = globalThis.fetch }) {
-  const body = JSON.stringify({
+function decisionBody(files, questions) {
+  return JSON.stringify({
     model: "gpt-6-luna",
     input: [
       {
@@ -7384,6 +7384,9 @@ async function requestDecisions({ apiKey, files, questions, fetchImpl = globalTh
     ],
     questions
   });
+}
+async function requestDecisions({ apiKey, files, questions, fetchImpl = globalThis.fetch }) {
+  const body = decisionBody(files, questions);
   if (!apiKey || /[\r\n]/.test(apiKey) || body.includes(apiKey)) {
     throw new Error("Invalid key or sensitive payload");
   }
@@ -7420,8 +7423,8 @@ function check(valid) {
 function validPath(path) {
   return typeof path === "string" && path.isWellFormed() && !/[\0-\x1f\\]/.test(path) && path.split("/").every((part) => part && part !== "." && part !== "..");
 }
-async function readBody(response, limit) {
-  check(response.status === 200 && response.body);
+async function readBody(response, limit, expected) {
+  check(response.status === expected && response.body);
   const decoder = new TextDecoder("utf-8", { fatal: true });
   let body = "";
   for await (const chunk of response.body) {
@@ -7483,6 +7486,32 @@ function reviewFile(file) {
   verifyPatch(file);
   return previous_filename ? { filename, previous_filename, status, patch } : { filename, status, patch };
 }
+function githubApi({ repository, token, fetchImpl = globalThis.fetch }) {
+  check(typeof repository === "string" && /^[\w.-]+\/[\w.-]+$/.test(repository) && validPath(repository));
+  check(typeof token === "string" && /^\S+$/.test(token));
+  async function request(path, method, body, raw) {
+    const response = await fetchImpl(`https://api.github.com/repos/${repository}/${path}`, {
+      method,
+      redirect: "error",
+      signal: AbortSignal.timeout(15e3),
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: raw ? "application/vnd.github.raw+json" : "application/vnd.github+json",
+        ...body && { "Content-Type": "application/json" }
+      },
+      body: body && JSON.stringify(body)
+    });
+    const text = await readBody(response, raw ? maxPolicyBytes : maxResponseBytes, method === "POST" ? 201 : 200);
+    return { data: raw ? text : JSON.parse(text), link: response.headers.get("link") };
+  }
+  return {
+    get: (path, raw = false) => request(path, "GET", void 0, raw),
+    async write(method, path, body) {
+      check(method === "POST" && path === "check-runs" || method === "PUT" && /^pulls\/[1-9]\d*\/merge$/.test(path));
+      return (await request(path, method, body)).data;
+    }
+  };
+}
 async function loadReview({
   repository,
   number,
@@ -7493,22 +7522,10 @@ async function loadReview({
   fetchImpl = globalThis.fetch
 }) {
   try {
-    check(typeof repository === "string" && /^[\w.-]+\/[\w.-]+$/.test(repository) && validPath(repository));
+    const { get } = githubApi({ repository, token, fetchImpl });
     check(Number.isSafeInteger(number) && number > 0);
     check([baseSha, headSha].every((sha) => typeof sha === "string" && /^[a-f0-9]{40}$/.test(sha)));
-    check(validPath(policyPath) && typeof token === "string" && /^\S+$/.test(token));
-    async function get(path2, raw = false) {
-      const response = await fetchImpl(`https://api.github.com/repos/${repository}/${path2}`, {
-        redirect: "error",
-        signal: AbortSignal.timeout(15e3),
-        headers: {
-          Authorization: `Bearer ${token}`,
-          Accept: raw ? "application/vnd.github.raw+json" : "application/vnd.github+json"
-        }
-      });
-      const text = await readBody(response, raw ? maxPolicyBytes : maxResponseBytes);
-      return { data: raw ? text : JSON.parse(text), link: response.headers.get("link") };
-    }
+    check(validPath(policyPath));
     const pull = `pulls/${number}`;
     async function fileCount() {
       const { data } = await get(pull);
@@ -7585,8 +7602,9 @@ function parsePolicy(policyText) {
   let pathCount = 0;
   let conditionCount = 0;
   const parsed = levels.map((level) => {
-    checkFields(level, ["name", "approvals", "paths", "conditions"]);
-    const { name, approvals, paths = [], conditions = [] } = level;
+    checkFields(level, ["name", "approvals", "paths", "conditions", "auto-merge"]);
+    const { name, approvals, paths = [], conditions = [], "auto-merge": autoMerge = false } = level;
+    check2(typeof autoMerge === "boolean");
     check2(typeof name === "string" && /^[a-z][a-z0-9_-]{0,47}$/.test(name));
     check2(name !== "manual-review" && !names.has(name));
     names.add(name);
@@ -7599,7 +7617,7 @@ function parsePolicy(policyText) {
     const rules = paths.length + conditions.length;
     if (name === fallback) check2(rules === 0);
     else check2(approvals > 0 && rules > 0);
-    return { name, approvals, paths, conditions };
+    return { name, approvals, paths, conditions, autoMerge };
   });
   check2(pathCount <= 64 && conditionCount <= 32);
   const base = parsed.find((level) => level.name === fallback);
@@ -7648,17 +7666,187 @@ function evaluate(policy, files, answers) {
   winner ??= policy.levels.find((level) => level.name === policy.default);
   return { level: winner.name, approvals: winner.approvals, matches };
 }
+function allowsAutoMerge(policy, result) {
+  const matched = new Set(result.matches.map((match) => match.level));
+  matched.add(result.level);
+  const winners = policy.levels.filter((level) => matched.has(level.name) && level.approvals === result.approvals);
+  return winners.length > 0 && winners.every((level) => level.autoMerge);
+}
+
+// src/evidence.mjs
+var import_node_crypto = require("node:crypto");
+function check3(valid) {
+  if (!valid) throw new Error("Invalid decision evidence.");
+}
+function evidenceStore({ get, write, repository, number, baseSha, headSha, policyText, files, questions, key }) {
+  check3(typeof key === "string" && /^\S{32,}$/.test(key));
+  const name = "Decide evidence #" + number;
+  const sign = (value) => (0, import_node_crypto.createHmac)("sha256", key).update(value).digest("base64url");
+  const context = sign(JSON.stringify([
+    "decisions/v1",
+    repository,
+    number,
+    baseSha,
+    headSha,
+    policyText,
+    decisionBody(files, questions)
+  ]));
+  const signature = (digest, text) => sign("v1." + digest + "." + text);
+  function answersFor(probabilities) {
+    check3(Array.isArray(probabilities) && probabilities.length === questions.length);
+    return questions.map(({ name: name2, type }, index) => {
+      const probability = probabilities[index];
+      check3(type === "predicate" && Number.isFinite(probability) && probability >= 0 && probability <= 1);
+      return { name: name2, type, probability };
+    });
+  }
+  function verify(run) {
+    check3(run.name === name && run.head_sha === headSha && run.status === "completed" && run.conclusion === "neutral");
+    const text = run.output?.text;
+    check3(typeof text === "string" && typeof run.external_id === "string");
+    const parts = /^v1\.([\w-]{43})\.([\w-]{43})$/.exec(run.external_id);
+    check3(parts && (0, import_node_crypto.timingSafeEqual)(Buffer.from(parts[2]), Buffer.from(signature(parts[1], text))));
+    if (parts[1] !== context) return null;
+    return answersFor(JSON.parse(text));
+  }
+  async function read() {
+    const path = "commits/" + headSha + "/check-runs?check_name=" + encodeURIComponent(name) + "&filter=all&per_page=100";
+    const { data, link } = await get(path);
+    const runs = data.check_runs;
+    check3(Array.isArray(runs) && runs.length === data.total_count && !/rel="next"/i.test(link));
+    if (!runs.length) return null;
+    check3(runs.every((run) => Number.isSafeInteger(run.id) && run.id > 0));
+    return verify(runs.reduce((newest, run) => run.id > newest.id ? run : newest));
+  }
+  async function save(answers) {
+    check3(Array.isArray(answers));
+    const probabilities = answers.map((answer) => answer.probability);
+    const expected = answersFor(probabilities);
+    check3(answers.every(({ name: name2, type }, i) => name2 === expected[i].name && type === expected[i].type));
+    const text = JSON.stringify(probabilities);
+    const run = await write("POST", "check-runs", {
+      name,
+      head_sha: headSha,
+      status: "completed",
+      conclusion: "neutral",
+      external_id: "v1." + context + "." + signature(context, text),
+      output: { title: "Decision evidence", summary: "Signed probabilities for review updates.", text }
+    });
+    check3(verify(run) && run.output.text === text);
+  }
+  return { read, save };
+}
+
+// src/reviews.mjs
+var pageSize2 = 100;
+var maxPages = 10;
+var maxReviewers = 64;
+function check4(valid) {
+  if (!valid) throw new Error("Invalid review data.");
+}
+function isId(value) {
+  return Number.isSafeInteger(value) && value > 0;
+}
+function isSha(value) {
+  return typeof value === "string" && /^[a-f0-9]{40}$/.test(value);
+}
+async function countReviews({ get, number, headSha, authorId }) {
+  try {
+    check4(isId(number) && isId(authorId) && isSha(headSha));
+    const seen = /* @__PURE__ */ new Set();
+    const decisions = /* @__PURE__ */ new Map();
+    for (let page = 1; ; page++) {
+      check4(page <= maxPages);
+      const { data, link } = await get(`pulls/${number}/reviews?per_page=${pageSize2}&page=${page}`);
+      check4(Array.isArray(data) && data.length <= pageSize2);
+      check4(page === 1 || data.length > 0);
+      check4(link == null || typeof link === "string" && /rel="(?:next|prev|first|last)"/i.test(link));
+      for (const { id, state, user, commit_id: commit } of data) {
+        check4(isId(id) && !seen.has(id));
+        seen.add(id);
+        if (state === "COMMENTED" || state === "PENDING") continue;
+        check4(["APPROVED", "CHANGES_REQUESTED", "DISMISSED"].includes(state));
+        check4(isId(user.id) && ["User", "Bot"].includes(user.type));
+        if (user.id === authorId || user.type === "Bot") continue;
+        check4(typeof user.login === "string" && /^[a-zA-Z0-9_-]+$/.test(user.login));
+        if (state === "APPROVED") check4(isSha(commit));
+        if (state === "DISMISSED" || state === "APPROVED" && commit !== headSha) {
+          decisions.delete(user.id);
+        } else {
+          decisions.set(user.id, { login: user.login, state });
+        }
+      }
+      if (!/rel="next"/i.test(link)) break;
+      check4(data.length === pageSize2);
+    }
+    check4(decisions.size <= maxReviewers);
+    let approved = 0;
+    let changesRequested = false;
+    for (const [id, { login, state }] of decisions) {
+      const { data } = await get(`collaborators/${login}/permission`);
+      check4(data.user.id === id);
+      if (["read", "triage", "none"].includes(data.permission)) continue;
+      check4(["admin", "maintain", "write"].includes(data.permission));
+      if (state === "CHANGES_REQUESTED") changesRequested = true;
+      else approved++;
+    }
+    return { approved, changesRequested };
+  } catch {
+    throw new Error("Unable to verify pull request reviews.");
+  }
+}
+
+// src/gate.mjs
+async function gateReview({ get, write, context, result, policy, files, mode, phase, target, method }) {
+  const { repository, number, baseSha, headSha, baseRef, policyPath } = context;
+  const path = "pulls/" + number;
+  const { data: pr } = await get(path);
+  function current(data) {
+    return data.state === "open" && data.draft === false && data.number === number && data.base.sha === baseSha && data.base.ref === baseRef && data.base.repo.full_name === repository && data.head.sha === headSha && data.head.repo.full_name === repository && data.user.id === pr.user.id && data.changed_files === files.length;
+  }
+  if (!baseRef || !current(pr)) throw new Error("Stale or inactive pull request");
+  const { approved, changesRequested } = await countReviews({ get, number, headSha, authorId: pr.user.id });
+  const { data: latest } = await get(path);
+  if (!current(latest)) throw new Error("Pull request changed during review");
+  if (mode === "auto" && latest.auto_merge !== null) {
+    return { status: "manual-review", reason: "native-auto-merge" };
+  }
+  if (changesRequested || approved < result.approvals) {
+    return { status: "waiting", approved, reason: changesRequested ? "changes-requested" : "needs-approvals" };
+  }
+  const protectedPath = (name) => name === policyPath || name?.startsWith(".github/");
+  const eligible = mode === "auto" && allowsAutoMerge(policy, result) && !containsSensitiveData(files) && !files.some((file) => protectedPath(file.filename) || protectedPath(file.previous_filename));
+  if (phase === "check") return { status: "passed", approved, mergeEligible: eligible };
+  if (!eligible || target !== baseRef || !["merge", "squash", "rebase"].includes(method)) {
+    return { status: "manual-review", approved, reason: "merge-disabled" };
+  }
+  try {
+    const response = await write("PUT", path + "/merge", { sha: headSha, merge_method: method });
+    if (response.merged === true && /^[a-f0-9]{40}$/.test(response.sha)) return { status: "merged", approved };
+  } catch {
+  }
+  return { status: "manual-review", approved, reason: "merge-unconfirmed" };
+}
 
 // src/main.mjs
 var messages = {
-  "invalid-event": "Use a GitHub.com pull_request event.",
+  "invalid-event": "Use a supported GitHub.com pull request event.",
+  "invalid-settings": "Check the mode, phase, merge target and expected head.",
   fork: "Fork pull requests require a manual review.",
   "github-source": "Check permissions, base policy, PR revision and diff limits.",
   "invalid-policy": "Check the policy schema at the PR base commit.",
   "missing-api-key": "Natural-language rules require an OpenAI Actions secret.",
   "sensitive-content": "Potentially sensitive data detected. No decision request was sent.",
   "decision-failed": "The decision request failed or returned incomplete or refused answers.",
-  inconclusive: "At least one rule was uncertain. Inspect the change manually."
+  evidence: "Check the signing key, check-run permissions and saved decision.",
+  "missing-evidence": "Rerun the pull request classification for the current revision.",
+  inconclusive: "At least one rule was uncertain. Inspect the change manually.",
+  "review-failed": "Check the live PR, draft state, reviews and reviewer permissions.",
+  "needs-approvals": "Waiting for more approvals of the current commit.",
+  "changes-requested": "A reviewer has requested changes.",
+  "native-auto-merge": "Disable GitHub auto-merge on this PR before using auto mode.",
+  "merge-disabled": "The current policy or merge settings do not allow this merge.",
+  "merge-unconfirmed": "Check the pull request and branch rules before retrying."
 };
 function manual(reason, headSha = "") {
   return { status: "manual-review", level: "manual-review", approvals: null, matches: [], headSha, reason };
@@ -7667,73 +7855,109 @@ async function classify(env) {
   let reason = "invalid-event";
   let headSha = "";
   try {
-    if (env.GITHUB_EVENT_NAME !== "pull_request" || env.GITHUB_API_URL && env.GITHUB_API_URL !== "https://api.github.com") {
-      return manual(reason);
-    }
-    const { pull_request: pr, number } = JSON.parse((0, import_node_fs.readFileSync)(env.GITHUB_EVENT_PATH, "utf8"));
+    const mode = env.INPUT_MODE ?? "advisory";
+    const phase = env.INPUT_PHASE ?? "check";
+    const review = env.GITHUB_EVENT_NAME === "pull_request_review";
+    if ((review ? mode === "advisory" : env.GITHUB_EVENT_NAME !== "pull_request") || env.GITHUB_API_URL && env.GITHUB_API_URL !== "https://api.github.com") return manual(reason);
+    const event = JSON.parse((0, import_node_fs.readFileSync)(env.GITHUB_EVENT_PATH, "utf8"));
+    const pr = event.pull_request;
     const repository = env.GITHUB_REPOSITORY;
-    if (!repository || pr.base.repo.full_name !== repository || number !== pr.number || !/^[a-f0-9]{40}$/.test(pr.head.sha)) return manual(reason);
+    const number = pr.number;
+    if (!repository || pr.base.repo.full_name !== repository || !review && event.number !== number || !/^[a-f0-9]{40}$/.test(pr.head.sha)) return manual(reason);
     headSha = pr.head.sha;
     if (pr.head.repo?.full_name !== repository) return manual("fork", headSha);
+    const target = env["INPUT_MERGE-BRANCH"];
+    if (!["advisory", "enforce", "auto"].includes(mode) || !["check", "merge"].includes(phase) || phase === "merge" && (mode !== "auto" || !target || target !== pr.base.ref || env["INPUT_EXPECTED-HEAD"] !== headSha)) return manual("invalid-settings", headSha);
     reason = "github-source";
     const token = env["INPUT_GITHUB-TOKEN"]?.trim();
     const apiKey = env["INPUT_OPENAI-API-KEY"]?.trim();
+    const key = env["INPUT_DECISION-KEY"]?.trim();
     const policyPath = env.INPUT_POLICY;
-    if (apiKey && (token === apiKey || policyPath?.includes(apiKey))) return manual("sensitive-content", headSha);
-    const { policyText, files } = await loadReview({
-      repository,
-      number,
-      baseSha: pr.base.sha,
-      headSha,
-      policyPath,
-      token
-    });
+    const secrets = [token, apiKey, key].filter(Boolean);
+    if (new Set(secrets).size !== secrets.length || secrets.some((s) => policyPath?.includes(s))) {
+      return manual("sensitive-content", headSha);
+    }
+    const context = { repository, number, baseSha: pr.base.sha, baseRef: pr.base.ref, headSha, policyPath };
+    const api = githubApi({ repository, token });
+    const { policyText, files } = await loadReview({ ...context, token });
     reason = "invalid-policy";
     const policy = parsePolicy(policyText);
     const questions = questionsFor(policy);
     let answers = [];
+    let pendingEvidence;
     if (questions.length) {
-      if (!apiKey) return manual("missing-api-key", headSha);
       const payload = JSON.stringify({ files, questions });
-      if (containsSensitiveData(files) || payload.includes(token) || payload.includes(apiKey)) {
+      if (containsSensitiveData(files) || secrets.some((s) => payload.includes(s))) {
         return manual("sensitive-content", headSha);
       }
-      reason = "decision-failed";
-      answers = await requestDecisions({ apiKey, files, questions });
+      reason = "evidence";
+      const store = mode === "advisory" ? null : evidenceStore({ ...api, ...context, policyText, files, questions, key });
+      answers = await store?.read();
+      if (!answers) {
+        if (review || phase === "merge") return manual("missing-evidence", headSha);
+        if (!apiKey) return manual("missing-api-key", headSha);
+        reason = "decision-failed";
+        answers = await requestDecisions({ apiKey, files, questions });
+        pendingEvidence = store;
+      }
     }
     reason = "inconclusive";
     const result = evaluate(policy, files, answers);
-    return { ...result, status: "classified", headSha, reason: result.matches.length ? "matched" : "default" };
+    if (pendingEvidence) {
+      reason = "evidence";
+      await pendingEvidence.save(answers);
+    }
+    const assessment = { ...result, headSha, reason: result.matches.length ? "matched" : "default" };
+    if (mode === "advisory") return { ...assessment, status: "classified" };
+    reason = "review-failed";
+    const gate = await gateReview({
+      ...api,
+      context,
+      result,
+      policy,
+      files,
+      mode,
+      phase,
+      target,
+      method: env["INPUT_MERGE-METHOD"] ?? "squash"
+    });
+    if (gate.status === "manual-review") return manual(gate.reason, headSha);
+    return { ...assessment, ...gate };
   } catch {
     return manual(reason, headSha);
   }
 }
 function publish(result, env) {
-  const { level, approvals, matches, headSha, status, reason } = result;
+  const { level, approvals, approved, matches, headSha, status, reason } = result;
   const fields = {
     status,
     level,
     approvals: approvals ?? "unknown",
     reason,
     "head-sha": headSha,
+    approved: approved ?? "unknown",
+    "merge-eligible": result.mergeEligible === true,
     matches: JSON.stringify(matches),
     result: JSON.stringify(result)
   };
   const lines = Object.entries(fields).map(([key, value]) => key + "=" + value + "\n");
   (0, import_node_fs.appendFileSync)(env.GITHUB_OUTPUT, lines.join(""));
-  const summary = ["## Decide PR Review", ""];
-  if (status === "manual-review") {
+  const summary = ["## Decide PR Review", "", "**" + status + "**", ""];
+  if (status === "manual-review" || status === "waiting") {
     process.exitCode = 1;
-    summary.push("**Manual review required**", "", messages[reason]);
+    summary.push(messages[reason], "");
     console.error("Decide PR Review [" + reason + "] " + messages[reason]);
-  } else {
-    summary.push("Recommended approvals: **" + approvals + "** \xB7 Level: `" + level + "`", "");
+  }
+  if (status !== "manual-review") {
+    const votes = approved == null ? "Recommended approvals: **" + approvals : "Current approvals: **" + approved + " / " + approvals;
+    summary.push(votes + "** \xB7 Level: `" + level + "`", "");
     if (!matches.length) summary.push("No rules matched. Applied the policy default.");
     for (const match of matches) {
       const probability = match.kind === "condition" ? " (p = " + match.probability + ")" : "";
       summary.push("- `" + match.level + "` " + match.kind + " #" + match.index + probability);
     }
-    summary.push("", "This recommendation does not enforce approvals.");
+    if (status === "classified") summary.push("", "This recommendation does not enforce approvals.");
+    if (result.mergeEligible) summary.push("", "Eligible for a separate merge job after CI.");
   }
   if (headSha) summary.push("", "PR head: `" + headSha + "`");
   if (env.GITHUB_STEP_SUMMARY) (0, import_node_fs.appendFileSync)(env.GITHUB_STEP_SUMMARY, summary.join("\n") + "\n");

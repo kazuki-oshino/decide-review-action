@@ -51,8 +51,9 @@ export function parsePolicy(policyText) {
   let pathCount = 0
   let conditionCount = 0
   const parsed = levels.map(level => {
-    checkFields(level, ['name', 'approvals', 'paths', 'conditions'])
-    const { name, approvals, paths = [], conditions = [] } = level
+    checkFields(level, ['name', 'approvals', 'paths', 'conditions', 'auto-merge'])
+    const { name, approvals, paths = [], conditions = [], 'auto-merge': autoMerge = false } = level
+    check(typeof autoMerge === 'boolean')
     check(typeof name === 'string' && /^[a-z][a-z0-9_-]{0,47}$/.test(name))
     check(name !== 'manual-review' && !names.has(name))
     names.add(name)
@@ -65,7 +66,7 @@ export function parsePolicy(policyText) {
     const rules = paths.length + conditions.length
     if (name === fallback) check(rules === 0)
     else check(approvals > 0 && rules > 0)
-    return { name, approvals, paths, conditions }
+    return { name, approvals, paths, conditions, autoMerge }
   })
 
   check(pathCount <= 64 && conditionCount <= 32)
@@ -119,4 +120,12 @@ export function evaluate(policy, files, answers) {
   }
   winner ??= policy.levels.find(level => level.name === policy.default)
   return { level: winner.name, approvals: winner.approvals, matches }
+}
+
+export function allowsAutoMerge(policy, result) {
+  const matched = new Set(result.matches.map(match => match.level))
+  matched.add(result.level)
+  const winners = policy.levels.filter(level =>
+    matched.has(level.name) && level.approvals === result.approvals)
+  return winners.length > 0 && winners.every(level => level.autoMerge)
 }

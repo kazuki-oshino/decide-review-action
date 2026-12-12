@@ -1,10 +1,28 @@
 name: Decide PR Review
-description: Recommend the minimum number of PR approvals using a base-branch YAML policy and OpenAI Decisions.
+description: Recommend or enforce PR approvals and optionally merge a reviewed revision after CI.
 author: kazuki-oshino
 branding:
   icon: git-pull-request
   color: blue
 inputs:
+  mode:
+    description: advisory, enforce or auto. Only auto can authorize a merge.
+    default: advisory
+  phase:
+    description: check computes the gate. merge rechecks and merges in a separate write job.
+    default: check
+  decision-key:
+    description: Separate signing secret for natural-language gates. Use at least 32 random characters.
+    required: false
+  expected-head:
+    description: Head SHA from the successful check job. Required in the merge phase.
+    required: false
+  merge-branch:
+    description: Explicit target branch name allowed in the merge phase.
+    required: false
+  merge-method:
+    description: squash, merge or rebase.
+    default: squash
   policy:
     description: Repository-relative path to the review policy at the PR base SHA.
     required: false
@@ -13,16 +31,20 @@ inputs:
     description: OpenAI API key from a GitHub Actions secret. Required for natural-language conditions.
     required: false
   github-token:
-    description: Token with read access to pull requests and contents.
+    description: GitHub token with permissions for the requested phase.
     required: false
     default: ${{ github.token }}
 outputs:
   status:
-    description: classified on success, manual-review on failure.
+    description: classified, passed, waiting, merged or manual-review.
   level:
     description: Selected policy level, or manual-review on failure.
   approvals:
-    description: Recommended approval count, or unknown on failure.
+    description: Policy approval count, or unknown on failure.
+  approved:
+    description: Number of current eligible approvals, or unknown.
+  merge-eligible:
+    description: True only when the auto check passed and the selected rules allow automation.
   matches:
     description: JSON array of matching level names, rule kinds, 1-based indices and optional probabilities.
   head-sha:
