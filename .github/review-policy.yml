@@ -1,0 +1,9 @@
+default: docs
+levels:
+  - name: reviewed
+    paths: ['controlled/**']
+    approvals: 1
+    auto-merge: false
+  - name: docs
+    approvals: 0
+    auto-merge: true

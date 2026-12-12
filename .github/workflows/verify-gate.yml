@@ -1,0 +1,56 @@
+name: Verify PR review gates
+on:
+  pull_request:
+    branches: ['test/review-gate-base-0d8b2b7']
+    types: [opened, synchronize, reopened]
+  pull_request_review:
+    types: [submitted, dismissed, edited]
+permissions: {}
+concurrency:
+  group: review-demo-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  gate:
+    if: github.event.pull_request.base.ref == 'test/review-gate-base-0d8b2b7' && github.event.pull_request.head.ref == 'test/review-gate-probe-0d8b2b7' && github.event.pull_request.user.login == 'kazuki-oshino'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      ready: ${{ steps.gate.outputs.merge-eligible }}
+      head: ${{ steps.gate.outputs.head-sha }}
+    steps:
+      - id: gate
+        uses: kazuki-oshino/decide-review-action@6d4508153a882b54ad39364b4b3fcf7ecbb2c239
+        with:
+          mode: auto
+  ci:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm test
+  merge:
+    needs: [gate, ci]
+    if: needs.gate.outputs.ready == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: write
+      pull-requests: read
+    steps:
+      - uses: kazuki-oshino/decide-review-action@6d4508153a882b54ad39364b4b3fcf7ecbb2c239
+        with:
+          mode: auto
+          phase: merge
+          merge-branch: test/review-gate-base-0d8b2b7
+          expected-head: ${{ needs.gate.outputs.head }}
