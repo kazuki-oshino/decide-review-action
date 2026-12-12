@@ -46,6 +46,7 @@ globalThis.fetch = async (url, init) => {
   if (path.endsWith('/pulls/3')) {
     reads++;
     return Response.json({
+      auto_merge: SCENARIO === 'armed' ? {} : null,
       number: 3, state: 'open', draft: SCENARIO === 'draft', user: { id: 1 }, changed_files: 1,
       base: { ref: 'main', sha: 'a'.repeat(40), repo: { full_name: repository } },
       head: { sha: SCENARIO === 'push' && reads >= 4 ? 'c'.repeat(40) : head, repo: { full_name: repository } },

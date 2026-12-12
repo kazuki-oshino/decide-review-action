@@ -7807,13 +7807,16 @@ async function gateReview({ get, write, context, result, policy, files, mode, ph
   const { approved, changesRequested } = await countReviews({ get, number, headSha, authorId: pr.user.id });
   const { data: latest } = await get(path);
   if (!current(latest)) throw new Error("Pull request changed during review");
+  if (mode === "auto" && latest.auto_merge !== null) {
+    return { status: "manual-review", reason: "native-auto-merge" };
+  }
   if (changesRequested || approved < result.approvals) {
     return { status: "waiting", approved, reason: changesRequested ? "changes-requested" : "needs-approvals" };
   }
   const protectedPath = (name) => name === policyPath || name?.startsWith(".github/");
   const eligible = mode === "auto" && allowsAutoMerge(policy, result) && !containsSensitiveData(files) && !files.some((file) => protectedPath(file.filename) || protectedPath(file.previous_filename));
   if (phase === "check") return { status: "passed", approved, mergeEligible: eligible };
-  if (!eligible || target !== baseRef || latest.auto_merge != null || !["merge", "squash", "rebase"].includes(method)) {
+  if (!eligible || target !== baseRef || !["merge", "squash", "rebase"].includes(method)) {
     return { status: "manual-review", approved, reason: "merge-disabled" };
   }
   try {
@@ -7840,6 +7843,7 @@ var messages = {
   "review-failed": "Check the live PR, draft state, reviews and reviewer permissions.",
   "needs-approvals": "Waiting for more approvals of the current commit.",
   "changes-requested": "A reviewer has requested changes.",
+  "native-auto-merge": "Disable GitHub auto-merge on this PR before using auto mode.",
   "merge-disabled": "The current policy or merge settings do not allow this merge.",
   "merge-unconfirmed": "Check the pull request and branch rules before retrying."
 };

@@ -20,6 +20,7 @@ const messages = {
   'review-failed': 'Check the live PR, draft state, reviews and reviewer permissions.',
   'needs-approvals': 'Waiting for more approvals of the current commit.',
   'changes-requested': 'A reviewer has requested changes.',
+  'native-auto-merge': 'Disable GitHub auto-merge on this PR before using auto mode.',
   'merge-disabled': 'The current policy or merge settings do not allow this merge.',
   'merge-unconfirmed': 'Check the pull request and branch rules before retrying.',
 };

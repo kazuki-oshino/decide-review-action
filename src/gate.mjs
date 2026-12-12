@@ -17,6 +17,9 @@ export async function gateReview({ get, write, context, result, policy, files, m
   const { data: latest } = await get(path);
   if (!current(latest)) throw new Error('Pull request changed during review');
 
+  if (mode === 'auto' && latest.auto_merge !== null) {
+    return { status: 'manual-review', reason: 'native-auto-merge' };
+  }
   if (changesRequested || approved < result.approvals) {
     return { status: 'waiting', approved, reason: changesRequested ? 'changes-requested' : 'needs-approvals' };
   }
@@ -26,7 +29,7 @@ export async function gateReview({ get, write, context, result, policy, files, m
     !files.some(file => protectedPath(file.filename) || protectedPath(file.previous_filename));
   if (phase === 'check') return { status: 'passed', approved, mergeEligible: eligible };
 
-  if (!eligible || target !== baseRef || latest.auto_merge != null ||
+  if (!eligible || target !== baseRef ||
       !['merge', 'squash', 'rebase'].includes(method)) {
     return { status: 'manual-review', approved, reason: 'merge-disabled' };
   }

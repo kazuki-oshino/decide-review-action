@@ -115,3 +115,13 @@ test('branch protection refusal fails closed with no retry', t => {
   assert.equal(final.reason, 'merge-unconfirmed');
   assert.deepEqual(final.calls, ['merge']);
 });
+
+test('an existing GitHub auto-merge request blocks both auto phases', t => {
+  const run = fixture(t);
+  for (const phase of ['check', 'merge']) {
+    const result = run('armed', { phase });
+    assert.equal(result.status, 'manual-review');
+    assert.equal(result.reason, 'native-auto-merge');
+    assert.deepEqual(result.calls, []);
+  }
+});
