@@ -1,3 +1,4 @@
+import { decisionBody } from './decisions.mjs';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 
 function check(valid) {
@@ -8,9 +9,8 @@ export function evidenceStore({ get, write, repository, number, baseSha, headSha
   check(typeof key === 'string' && /^\S{32,}$/.test(key));
   const name = 'Decide evidence #' + number;
   const sign = value => createHmac('sha256', key).update(value).digest('base64url');
-  // Bump the schema when the decision prompt or model changes.
-  const context = sign(JSON.stringify(['decisions/v1', 'gpt-6-luna', repository, number, baseSha, headSha,
-    policyText, files, questions]));
+  const context = sign(JSON.stringify(['decisions/v1', repository, number, baseSha, headSha,
+    policyText, decisionBody(files, questions)]));
   const signature = (digest, text) => sign('v1.' + digest + '.' + text);
 
   function answersFor(probabilities) {

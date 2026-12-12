@@ -7369,8 +7369,8 @@ function containsSensitiveData(files) {
     (file) => privateFile.test(file.filename) || privateFile.test(file.previous_filename ?? "") || [file.filename, file.previous_filename, file.patch].some((value) => value && secret.test(value))
   );
 }
-async function requestDecisions({ apiKey, files, questions, fetchImpl = globalThis.fetch }) {
-  const body = JSON.stringify({
+function decisionBody(files, questions) {
+  return JSON.stringify({
     model: "gpt-6-luna",
     input: [
       {
@@ -7384,6 +7384,9 @@ async function requestDecisions({ apiKey, files, questions, fetchImpl = globalTh
     ],
     questions
   });
+}
+async function requestDecisions({ apiKey, files, questions, fetchImpl = globalThis.fetch }) {
+  const body = decisionBody(files, questions);
   if (!apiKey || /[\r\n]/.test(apiKey) || body.includes(apiKey)) {
     throw new Error("Invalid key or sensitive payload");
   }
@@ -7681,14 +7684,12 @@ function evidenceStore({ get, write, repository, number, baseSha, headSha, polic
   const sign = (value) => (0, import_node_crypto.createHmac)("sha256", key).update(value).digest("base64url");
   const context = sign(JSON.stringify([
     "decisions/v1",
-    "gpt-6-luna",
     repository,
     number,
     baseSha,
     headSha,
     policyText,
-    files,
-    questions
+    decisionBody(files, questions)
   ]));
   const signature = (digest, text) => sign("v1." + digest + "." + text);
   function answersFor(probabilities) {
@@ -7883,6 +7884,7 @@ async function classify(env) {
     const policy = parsePolicy(policyText);
     const questions = questionsFor(policy);
     let answers = [];
+    let pendingEvidence;
     if (questions.length) {
       const payload = JSON.stringify({ files, questions });
       if (containsSensitiveData(files) || secrets.some((s) => payload.includes(s))) {
@@ -7896,12 +7898,15 @@ async function classify(env) {
         if (!apiKey) return manual("missing-api-key", headSha);
         reason = "decision-failed";
         answers = await requestDecisions({ apiKey, files, questions });
-        reason = "evidence";
-        await store?.save(answers);
+        pendingEvidence = store;
       }
     }
     reason = "inconclusive";
     const result = evaluate(policy, files, answers);
+    if (pendingEvidence) {
+      reason = "evidence";
+      await pendingEvidence.save(answers);
+    }
     const assessment = { ...result, headSha, reason: result.matches.length ? "matched" : "default" };
     if (mode === "advisory") return { ...assessment, status: "classified" };
     reason = "review-failed";

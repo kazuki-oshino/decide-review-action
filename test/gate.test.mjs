@@ -29,7 +29,7 @@ function fixture(t) {
       'INPUT_MERGE-BRANCH': target, TRACE_FILE: join(dir, 'trace'), EVIDENCE_FILE: evidence,
     };
     if (scenario.startsWith('ai-')) env['INPUT_DECISION-KEY'] = key;
-    if (scenario === 'ai-start') env['INPUT_OPENAI-API-KEY'] = openai;
+    if (scenario === 'ai-start' || scenario === 'ai-uncertain') env['INPUT_OPENAI-API-KEY'] = openai;
     writeFileSync(env.GITHUB_EVENT_PATH, JSON.stringify({ number: review ? undefined : 3, pull_request: pr }));
     const preload = pathToFileURL(resolve('test/fixtures/gate.mjs')).href;
     const proc = spawnSync(process.execPath, ['--import', preload, resolve('dist/index.cjs')], {
@@ -124,4 +124,12 @@ test('an existing GitHub auto-merge request blocks both auto phases', t => {
     assert.equal(result.reason, 'native-auto-merge');
     assert.deepEqual(result.calls, []);
   }
+});
+
+test('an inconclusive request cannot poison a later classification', t => {
+  const run = fixture(t);
+  const uncertain = run('ai-uncertain');
+  assert.equal(uncertain.reason, 'inconclusive');
+  assert.deepEqual(uncertain.calls, ['model']);
+  assert.deepEqual(run('ai-start').calls, ['model', 'sign']);
 });

@@ -70,6 +70,7 @@ async function classify(env) {
     const policy = parsePolicy(policyText);
     const questions = questionsFor(policy);
     let answers = [];
+    let pendingEvidence;
     if (questions.length) {
       const payload = JSON.stringify({ files, questions });
       if (containsSensitiveData(files) || secrets.some(s => payload.includes(s))) {
@@ -84,13 +85,16 @@ async function classify(env) {
         if (!apiKey) return manual('missing-api-key', headSha);
         reason = 'decision-failed';
         answers = await requestDecisions({ apiKey, files, questions });
-        reason = 'evidence';
-        await store?.save(answers);
+        pendingEvidence = store;
       }
     }
 
     reason = 'inconclusive';
     const result = evaluate(policy, files, answers);
+    if (pendingEvidence) {
+      reason = 'evidence';
+      await pendingEvidence.save(answers);
+    }
     const assessment = { ...result, headSha, reason: result.matches.length ? 'matched' : 'default' };
     if (mode === 'advisory') return { ...assessment, status: 'classified' };
 

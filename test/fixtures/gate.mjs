@@ -1,4 +1,3 @@
-// Import only for local simulations. No request leaves this process.
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 
 const { SCENARIO, EVIDENCE_FILE, TRACE_FILE } = process.env;
@@ -28,7 +27,7 @@ globalThis.fetch = async (url, init) => {
   if (url === 'https://api.openai.com/v1/decisions') {
     trace('model');
     if (auth !== 'Bearer ' + process.env['INPUT_OPENAI-API-KEY']) throw Error();
-    return Response.json({ answers: [{ name: 'q1', type: 'predicate', probability: 0.99 }] });
+    return Response.json({ answers: [{ name: 'q1', type: 'predicate', probability: SCENARIO === 'ai-uncertain' ? 0.5 : 0.99 }] });
   }
   if (!url.startsWith('https://api.github.com/repos/' + repository + '/') ||
       auth !== 'Bearer ' + process.env['INPUT_GITHUB-TOKEN'] || init.redirect !== 'error') throw Error();

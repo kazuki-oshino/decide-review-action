@@ -23,7 +23,6 @@ export async function gateReview({ get, write, context, result, policy, files, m
   if (changesRequested || approved < result.approvals) {
     return { status: 'waiting', approved, reason: changesRequested ? 'changes-requested' : 'needs-approvals' };
   }
-  // Never arm a merge for a future commit. Repository rules remain authoritative.
   const protectedPath = name => name === policyPath || name?.startsWith('.github/');
   const eligible = mode === 'auto' && allowsAutoMerge(policy, result) && !containsSensitiveData(files) &&
     !files.some(file => protectedPath(file.filename) || protectedPath(file.previous_filename));
