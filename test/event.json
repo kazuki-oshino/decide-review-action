@@ -1,0 +1,29 @@
+{
+  "action": "opened",
+  "number": 3,
+  "repository": {
+    "full_name": "example/shop",
+    "default_branch": "main",
+    "name": "shop",
+    "owner": {
+      "login": "example"
+    }
+  },
+  "pull_request": {
+    "number": 3,
+    "base": {
+      "ref": "main",
+      "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "repo": {
+        "full_name": "example/shop"
+      }
+    },
+    "head": {
+      "ref": "feature",
+      "sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "repo": {
+        "full_name": "example/shop"
+      }
+    }
+  }
+}
