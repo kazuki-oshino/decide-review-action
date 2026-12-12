@@ -1,0 +1,19 @@
+name: PR review level
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - id: review
+        uses: kazuki-oshino/decide-review-action@v1
+        with:
+          policy: .github/review-policy.yml
+          openai-api-key: ${{ secrets.OPENAI_API_KEY }}

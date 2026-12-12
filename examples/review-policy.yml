@@ -1,0 +1,23 @@
+default: ci-only
+threshold: 0.8
+levels:
+  - name: high
+    approvals: 2
+    paths:
+      - 'src/auth/**'
+      - '.github/workflows/**'
+      - '.github/review-policy.yml'
+    conditions:
+      - 'Does this change authentication, authorization, secret handling or who can access private data?'
+
+  - name: medium
+    approvals: 1
+    paths:
+      - 'db/migrations/**'
+    conditions:
+      - 'Could this change query cost, index usage, lock duration or the number of database round trips?'
+      - 'Does this change when an order can be confirmed, canceled or fulfilled?'
+      - 'Does this change pricing, payment capture, billing or refunds?'
+
+  - name: ci-only
+    approvals: 0

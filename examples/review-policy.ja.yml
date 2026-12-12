@@ -1,0 +1,23 @@
+default: ci-only
+threshold: 0.8
+levels:
+  - name: high
+    approvals: 2
+    paths:
+      - 'src/auth/**'
+      - '.github/workflows/**'
+      - '.github/review-policy.yml'
+    conditions:
+      - '認証、認可、秘密情報の扱い、または個人情報の公開範囲を変更するか？'
+
+  - name: medium
+    approvals: 1
+    paths:
+      - 'db/migrations/**'
+    conditions:
+      - 'クエリの負荷、インデックスの利用、ロック時間、または DB への問い合わせ回数に影響するか？'
+      - '注文の確定、キャンセル、出荷が可能になる条件を変更するか？'
+      - '料金計算、決済の確定、請求、または返金の処理を変更するか？'
+
+  - name: ci-only
+    approvals: 0

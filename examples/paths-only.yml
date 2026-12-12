@@ -1,0 +1,9 @@
+default: normal
+levels:
+  - name: high
+    approvals: 2
+    paths:
+      - 'src/auth/**'
+      - '.github/**'
+  - name: normal
+    approvals: 1
