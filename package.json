@@ -1,0 +1,16 @@
+{
+  "name": "decide-review-action",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Recommend a PR review level from repository policy and OpenAI Decisions.",
+  "license": "MIT",
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "build": "esbuild src/main.mjs --bundle --platform=node --target=node24 --format=cjs --outfile=dist/index.cjs --legal-comments=inline",
+    "check:bundle": "npm run build && git diff --exit-code -- dist/index.cjs"
+  },
+  "dependencies": { "yaml": "2.9.1" },
+  "devDependencies": { "esbuild": "0.28.2" }
+}
