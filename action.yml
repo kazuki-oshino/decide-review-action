@@ -1,0 +1,36 @@
+name: Decide PR Review
+description: Recommend the minimum number of PR approvals using a base-branch YAML policy and OpenAI Decisions.
+author: kazuki-oshino
+branding:
+  icon: git-pull-request
+  color: blue
+inputs:
+  policy:
+    description: Repository-relative path to the review policy at the PR base SHA.
+    required: false
+    default: .github/review-policy.yml
+  openai-api-key:
+    description: OpenAI API key from a GitHub Actions secret. Required for natural-language conditions.
+    required: false
+  github-token:
+    description: Token with read access to pull requests and contents.
+    required: false
+    default: ${{ github.token }}
+outputs:
+  status:
+    description: classified on success, manual-review on failure.
+  level:
+    description: Selected policy level, or manual-review on failure.
+  approvals:
+    description: Recommended approval count, or unknown on failure.
+  matches:
+    description: JSON array of matching level names, rule kinds, 1-based indices and optional probabilities.
+  head-sha:
+    description: PR head commit for the assessment, empty for an invalid event.
+  reason:
+    description: matched, default, or a static failure category.
+  result:
+    description: JSON assessment with headSha and a nullable approvals field.
+runs:
+  using: node24
+  main: dist/index.cjs
